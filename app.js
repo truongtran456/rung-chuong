@@ -135,8 +135,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const roomParam = params.get('room');
 
     if (roomParam) {
+        // QR scan → vào thẳng, không cần nhập gì
+        showView('waiting'); // show waiting ngay để không flash form
         joinRoom(roomParam.toUpperCase());
     } else {
+        // Không có ?room → hiện form nhập mã (trường hợp vào tay)
         showView('enter-code');
     }
 
@@ -153,23 +156,42 @@ document.addEventListener('DOMContentLoaded', () => {
 /* ===== JOIN ROOM ===== */
 async function joinRoom(code) {
     appState.roomCode = code;
+
+    // Nếu đang ở waiting (vào từ QR), cập nhật text
+    const waitStatus = $('#wait-student-name');
+    if (waitStatus) waitStatus.textContent = 'Đang kết nối...';
     setStatus('enter-code', 'Đang kết nối tới phòng ' + code + '...', '');
 
     Sync.onMsg = handleMessage;
     const ok = await Sync.connect(code);
 
     if (!ok) {
+        // Nếu vào từ QR thì hiện lỗi trên màn waiting
+        const waitBadge = $('#wait-room-badge');
+        if (waitBadge) waitBadge.textContent = 'Phòng: ' + code;
+        if (waitStatus) waitStatus.textContent = '❌ Chưa kết nối được';
+
+        const hint = document.createElement('div');
+        hint.style.cssText = 'font-size:.85rem;color:rgba(255,255,255,.75);text-align:center;margin-top:.5rem;line-height:1.6;padding:0 1rem';
+        hint.innerHTML = '→ Giáo viên cần mở phiên trên máy tính trước<br>→ Dùng Chrome/Edge<br>→ Đảm bảo có internet';
+        document.querySelector('#view-waiting .sv-wait-card')?.appendChild(hint);
+
         setStatus('enter-code', '❌ Không tìm thấy phòng "' + code + '". Kiểm tra mã và thử lại.', 'error');
+
+        // Tự thử lại sau 6s
+        setTimeout(() => {
+            hint?.remove();
+            joinRoom(code);
+        }, 6000);
         return;
     }
 
     // Kết nối OK — xin state ngay
     Sync.send({ type: 'REQUEST_STATE' });
 
-    // Poll mỗi 1.5s — đảm bảo luôn đồng bộ, dừng khi đã vào game
+    // Poll mỗi 2s — đảm bảo luôn đồng bộ, dừng khi đã vào game
     Sync.pollLoop = setInterval(() => {
         if (!Sync.conn?.open) return;
-        // Chỉ poll khi chưa vào câu hỏi (tránh nhiễu khi đang thi)
         const status = appState.session?.status;
         if (status === SESSION_STATUS.QUESTION_ACTIVE || status === SESSION_STATUS.COMPLETED) return;
         Sync.send({ type: 'REQUEST_STATE' });
